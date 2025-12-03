@@ -46,3 +46,4 @@ temp/
 # 静态文件中的图片（如果不想版本控制）
 # static/images/*.png
 # static/images/*.jpg
+test_stream.py
