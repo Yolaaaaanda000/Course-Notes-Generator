@@ -3,26 +3,32 @@ document.addEventListener('DOMContentLoaded', function() {
     const loader = document.getElementById('loader');
     const statusText = document.getElementById('status-text');
     const outputSection = document.getElementById('output-section');
-    const latexSource = document.getElementById('latex-source');
-    const latexPreview = document.getElementById('latex-preview');
-    const downloadTexBtn = document.getElementById('download-tex-btn');
+    const sourceContent = document.getElementById('source-content');
+    const previewContent = document.getElementById('preview-content');
+    const downloadBtn = document.getElementById('download-btn');
 
     generateBtn.addEventListener('click', async () => {
         const visualFile = document.getElementById('visual-material').files[0];
         const audioFile = document.getElementById('audio-material').files[0];
         const lectureTitle = document.getElementById('lecture-title').value;
+        const outputFormat = document.getElementById('output-format').value;
         const outputLanguage = document.getElementById('output-language').value;
         const noteTemplate = document.getElementById('note-template').value;
 
-        if (!visualFile || !audioFile) {
-            alert('Please upload both a visual and an audio/transcript file.');
+        // 音频/视频文件是必需的
+        if (!audioFile) {
+            alert('Please upload an audio/video or transcript file. This is required.');
             return;
         }
 
         const formData = new FormData();
-        formData.append('visual_material', visualFile);
+        // PDF文件是可选的
+        if (visualFile) {
+            formData.append('visual_material', visualFile);
+        }
         formData.append('audio_material', audioFile);
         formData.append('title', lectureTitle);
+        formData.append('format', outputFormat);
         formData.append('language', outputLanguage);
         formData.append('template', noteTemplate);
 
@@ -39,24 +45,44 @@ document.addEventListener('DOMContentLoaded', function() {
 
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
-            let latex = '';
+            let content = '';
             let firstChunk = true;
+            const outputFormat = document.getElementById('output-format').value;
+            const sourceTitle = document.getElementById('source-title');
+            const sourceContent = document.getElementById('source-content');
+            const previewContent = document.getElementById('preview-content');
+            
+            // 根据格式更新标题
+            if (outputFormat === 'latex') {
+                sourceTitle.textContent = 'LaTeX Source Code (Editable)';
+            } else {
+                sourceTitle.textContent = 'Markdown Source Code (Editable)';
+            }
+            
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
                 const chunk = decoder.decode(value);
-                latex += chunk;
-                latexSource.value = latex;
+                content += chunk;
+                sourceContent.value = content;
+                
                 // 实时预览
-                const match = latex.match(/\\begin{document}([\\s\\S]*?)\\end{document}/);
-                let previewContent = latex;
-                if (match) previewContent = match[1];
-                latexPreview.innerHTML = previewContent;
+                let previewText = content;
+                if (outputFormat === 'latex') {
+                    // LaTeX预览：提取document内容
+                    const match = content.match(/\\begin{document}([\\s\\S]*?)\\end{document}/);
+                    if (match) previewText = match[1];
+                    previewContent.innerHTML = previewText;
+                    MathJax.typesetPromise([previewContent]);
+                } else {
+                    // Markdown预览：简单渲染
+                    previewContent.innerHTML = content.replace(/\n/g, '<br>');
+                }
+                
                 if (firstChunk) {
                     outputSection.classList.remove('hidden');
                     firstChunk = false;
                 }
-                MathJax.typesetPromise([latexPreview]);
             }
             statusText.textContent = 'Generation complete!';
         } catch (error) {
@@ -68,17 +94,21 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    downloadTexBtn.addEventListener('click', () => {
-        const texContent = latexSource.value;
-        if (!texContent) return;
+    downloadBtn.addEventListener('click', () => {
+        const content = document.getElementById('source-content').value;
+        if (!content) return;
 
-        const blob = new Blob([texContent], { type: 'text/plain;charset=utf-8' });
+        const outputFormat = document.getElementById('output-format').value;
+        const lectureTitle = document.getElementById('lecture-title').value || "notes";
+        const fileExtension = outputFormat === 'latex' ? '.tex' : '.md';
+        const mimeType = outputFormat === 'latex' ? 'text/plain;charset=utf-8' : 'text/markdown;charset=utf-8';
+
+        const blob = new Blob([content], { type: mimeType });
         const url = URL.createObjectURL(blob);
 
         const a = document.createElement('a');
         a.href = url;
-        const lectureTitle = document.getElementById('lecture-title').value || "notes";
-        a.download = `${lectureTitle.replace(/ /g, '_')}.tex`;
+        a.download = `${lectureTitle.replace(/ /g, '_')}${fileExtension}`;
 
         document.body.appendChild(a);
         a.click();

@@ -20,14 +20,14 @@
                 <div class="step">
                     <h2>Step 1: Upload Materials</h2>
                     <div class="upload-area">
-                        <label for="visual-material">A: Upload Visuals (Slides/Notes)</label>
+                        <label for="visual-material">A: Upload Visuals (Slides/Notes) <span style="color: #666; font-weight: normal;">(Optional)</span></label>
                         <input type="file" id="visual-material" accept=".pdf,.pptx,.jpg,.png">
                         <p>Supported: PDF, PPTX, JPG, PNG</p>
                     </div>
                     <div class="upload-area">
-                        <label for="audio-material">B: Upload Transcript (or Audio)</label>
-                        <input type="file" id="audio-material" accept=".txt,.md,.docx,.mp3,.mp4">
-                        <p>Supported: TXT, MD, DOCX, MP3, MP4</p>
+                        <label for="audio-material">B: Upload Transcript (or Audio) <span style="color: #d32f2f; font-weight: normal;">(Required)</span></label>
+                        <input type="file" id="audio-material" accept=".txt,.md,.docx,.mp3,.mp4,.wav,.m4a,.mov,.avi" required>
+                        <p>Supported: TXT, MD, DOCX, MP3, MP4, WAV, M4A, MOV, AVI</p>
                     </div>
                 </div>
 
@@ -36,6 +36,13 @@
                     <div class="config-item">
                         <label for="lecture-title">Lecture Title:</label>
                         <input type="text" id="lecture-title" value="e.g. SAT Math - Linear Algebra">
+                    </div>
+                    <div class="config-item">
+                        <label for="output-format">Output Format:</label>
+                        <select id="output-format">
+                            <option value="latex" selected>LaTeX (.tex)</option>
+                            <option value="markdown">Markdown (.md)</option>
+                        </select>
                     </div>
                     <div class="config-item">
                         <label for="output-language">Output Language:</label>
@@ -56,7 +63,7 @@
             </div>
 
             <div class="generate-section">
-                <button id="generate-btn">Generate LaTeX Notes</button>
+                <button id="generate-btn">Generate Notes</button>
                 <div id="loader" class="loader hidden"></div>
                 <p id="status-text"></p>
             </div>
@@ -64,16 +71,16 @@
             <div id="output-section" class="output-section hidden">
                 <h2>Step 3: Preview & Download</h2>
                 <div class="download-section">
-                    <button id="download-tex-btn">Download .tex File</button>
+                    <button id="download-btn">Download File</button>
                 </div>
                 <div class="output-container">
                     <div class="output-box">
-                        <h3>LaTeX Source Code (Editable)</h3>
-                        <textarea id="latex-source" rows="20"></textarea>
+                        <h3 id="source-title">Source Code (Editable)</h3>
+                        <textarea id="source-content" rows="20"></textarea>
                     </div>
                     <div class="output-box">
                         <h3>Live Preview</h3>
-                        <div id="latex-preview" class="preview-area"></div>
+                        <div id="preview-content" class="preview-area"></div>
                     </div>
                 </div>
             </div>
