@@ -3,19 +3,28 @@ import tempfile
 import fitz  # PyMuPDF
 import whisper
 import ffmpeg
-import google.generativeai as genai
+import http.client
+import json
 from flask import Flask, request, render_template, Response
 from dotenv import load_dotenv
 from datetime import datetime
 
 # 加载环境变量
 load_dotenv('llm.env')
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 os.environ['https_proxy'] = "http://127.0.0.1:8118"
 os.environ['http_proxy'] = "http://127.0.0.1:8118"
 os.environ['all_proxy'] = "socks5://127.0.0.1:8119"
 
 app = Flask(__name__)
+
+# 添加 CORS 支持
+@app.after_request
+def after_request(response):
+    response.headers.add('Access-Control-Allow-Origin', '*')
+    response.headers.add('Access-Control-Allow-Headers', 'Content-Type,Authorization')
+    response.headers.add('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS')
+    return response
 
 def extract_pdf_text_and_images(pdf_path, image_dir, lecture_title):
     doc = fitz.open(pdf_path)
@@ -116,8 +125,6 @@ def build_latex_prompt(pdf_text, asr_text, image_files, lecture_title, language,
     if image_files:
         for img_path in image_files:
             prompt.append(f"- {os.path.basename(img_path)}")
-    else:
-        prompt.append("(No images extracted)")
     return "\n".join(prompt)
 
 def build_markdown_prompt(pdf_text, asr_text, image_files, lecture_title, language, template):
@@ -190,10 +197,169 @@ def build_markdown_prompt(pdf_text, asr_text, image_files, lecture_title, langua
     return "\n".join(prompt)
 
 def generate_latex_with_gemini(prompt):
-    model = genai.GenerativeModel('models/gemini-2.5-flash')
-    response = model.generate_content(prompt, stream=True)
-    for chunk in response:
-        yield chunk
+    """
+    使用 http.client 调用 Gemini API，支持流式输出
+    """
+    import sys
+    print("[LOG] Step 1: 开始调用 API", file=sys.stderr, flush=True)
+    
+    conn = http.client.HTTPSConnection("api2.aigcbest.top")
+    
+    # 将 prompt 转换为字符串（如果是列表则连接）
+    if isinstance(prompt, list):
+        prompt_text = "\n".join(prompt)
+    else:
+        prompt_text = prompt
+    
+    print(f"[LOG] Step 2: Prompt 长度: {len(prompt_text)} 字符", file=sys.stderr, flush=True)
+    
+    payload = json.dumps({
+        "model": "gemini-2.5-pro",
+        "stream": True,  # 保持流式输出
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": prompt_text
+                    }
+                ]
+            }
+        ]
+    })
+    
+    headers = {
+        'Accept': 'application/json',
+        'Authorization': f'Bearer {GEMINI_API_KEY}',
+        'Content-Type': 'application/json'
+    }
+    
+    print(f"[LOG] Step 3: 发送请求到 api2.aigcbest.top/v1/chat/completions", file=sys.stderr, flush=True)
+    print(f"[LOG] Step 3.1: API Key 前缀: {GEMINI_API_KEY[:10]}...", file=sys.stderr, flush=True)
+    
+    try:
+        conn.request("POST", "/v1/chat/completions", payload, headers)
+        res = conn.getresponse()
+        
+        print(f"[LOG] Step 4: 收到响应，状态码: {res.status}", file=sys.stderr, flush=True)
+        print(f"[LOG] Step 4.1: 响应头: {dict(res.getheaders())}", file=sys.stderr, flush=True)
+        
+        # 流式读取响应
+        buffer = b""
+        has_content = False
+        chunk_count = 0
+        line_count = 0
+        content_chunks = 0
+        
+        print("[LOG] Step 5: 开始读取流式响应", file=sys.stderr, flush=True)
+        
+        while True:
+            chunk = res.read(1024)
+            chunk_count += 1
+            
+            if not chunk:
+                print(f"[LOG] Step 6: 读取完成，共读取 {chunk_count} 个chunk", file=sys.stderr, flush=True)
+                print(f"[LOG] Step 6.1: 剩余 buffer 长度: {len(buffer)} 字节", file=sys.stderr, flush=True)
+                
+                # 处理剩余的buffer
+                if buffer:
+                    print(f"[LOG] Step 6.2: 处理剩余 buffer", file=sys.stderr, flush=True)
+                    lines = buffer.split(b'\n')
+                    print(f"[LOG] Step 6.3: 剩余 buffer 分割为 {len(lines)} 行", file=sys.stderr, flush=True)
+                    
+                    for line in lines:
+                        line = line.strip()
+                        if not line or line == b'data: [DONE]':
+                            if line == b'data: [DONE]':
+                                print("[LOG] Step 6.4: 收到 [DONE] 标记", file=sys.stderr, flush=True)
+                            continue
+                        if line.startswith(b'data: '):
+                            try:
+                                data_str = line[6:].decode('utf-8')
+                                print(f"[LOG] Step 6.5: 解析数据行: {data_str[:100]}...", file=sys.stderr, flush=True)
+                                data = json.loads(data_str)
+                                if 'choices' in data and len(data['choices']) > 0:
+                                    delta = data['choices'][0].get('delta', {})
+                                    content = delta.get('content', '')
+                                    print(f"[LOG] Step 6.6: 提取到内容: '{content[:50]}...' (长度: {len(content)})", file=sys.stderr, flush=True)
+                                    if content:
+                                        has_content = True
+                                        content_chunks += 1
+                                        class Chunk:
+                                            def __init__(self, text):
+                                                self.text = text
+                                        yield Chunk(content)
+                                else:
+                                    print(f"[LOG] Step 6.7: choices 为空或不存在，数据: {data_str[:200]}", file=sys.stderr, flush=True)
+                            except (json.JSONDecodeError, KeyError) as e:
+                                print(f"[LOG] Step 6.8: 解析错误: {type(e).__name__}: {str(e)}", file=sys.stderr, flush=True)
+                                print(f"[LOG] Step 6.9: 问题数据: {line[:200]}", file=sys.stderr, flush=True)
+                                continue
+                break
+            
+            buffer += chunk
+            line_count += 1
+            
+            # 处理 SSE (Server-Sent Events) 格式的流式响应
+            lines = buffer.split(b'\n')
+            buffer = lines[-1]  # 保留最后一个不完整的行
+            
+            if line_count % 10 == 0:
+                print(f"[LOG] Step 5.{line_count}: 已处理 {line_count} 个chunk, buffer中有 {len(lines)} 行", file=sys.stderr, flush=True)
+            
+            for line in lines[:-1]:
+                line = line.strip()
+                if not line or line == b'data: [DONE]':
+                    if line == b'data: [DONE]':
+                        print("[LOG] Step 5.x: 收到 [DONE] 标记", file=sys.stderr, flush=True)
+                    continue
+                if line.startswith(b'data: '):
+                    try:
+                        data_str = line[6:].decode('utf-8')
+                        data = json.loads(data_str)
+                        # 提取内容
+                        if 'choices' in data and len(data['choices']) > 0:
+                            delta = data['choices'][0].get('delta', {})
+                            content = delta.get('content', '')
+                            if content:
+                                has_content = True
+                                content_chunks += 1
+                                if content_chunks <= 3 or content_chunks % 10 == 0:
+                                    print(f"[LOG] Step 5.y: 提取到内容块 #{content_chunks}: '{content[:50]}...'", file=sys.stderr, flush=True)
+                                # 创建一个简单的对象来模拟原来的 chunk.text 属性
+                                class Chunk:
+                                    def __init__(self, text):
+                                        self.text = text
+                                yield Chunk(content)
+                        else:
+                            print(f"[LOG] Step 5.z: choices 为空或不存在，数据: {data_str[:200]}", file=sys.stderr, flush=True)
+                    except (json.JSONDecodeError, KeyError) as e:
+                        print(f"[LOG] Step 5.error: 解析错误: {type(e).__name__}: {str(e)}", file=sys.stderr, flush=True)
+                        print(f"[LOG] Step 5.error.data: 问题数据: {line[:200]}", file=sys.stderr, flush=True)
+                        continue
+        
+        print(f"[LOG] Step 7: 流式读取完成，has_content={has_content}, content_chunks={content_chunks}", file=sys.stderr, flush=True)
+        
+        # 如果没有收到任何内容，返回错误信息
+        if not has_content:
+            print("[LOG] Step 8: 警告 - 没有收到任何内容！", file=sys.stderr, flush=True)
+            class ErrorChunk:
+                def __init__(self, error_msg):
+                    self.text = error_msg
+            yield ErrorChunk("Error: No content received from API. Please check the response format.")
+        
+        conn.close()
+        print("[LOG] Step 9: 连接已关闭", file=sys.stderr, flush=True)
+    except Exception as e:
+        print(f"[LOG] ERROR: 异常发生: {type(e).__name__}: {str(e)}", file=sys.stderr, flush=True)
+        import traceback
+        print(f"[LOG] ERROR traceback: {traceback.format_exc()}", file=sys.stderr, flush=True)
+        # 错误处理：返回错误信息
+        class ErrorChunk:
+            def __init__(self, error_msg):
+                self.text = f"Error: {error_msg}"
+        yield ErrorChunk(str(e))
 
 def process_lecture_materials(visual_file, audio_file, lecture_title, language, template, output_format, image_dir):
     """
@@ -249,34 +415,77 @@ def generate_content_response(prompt, output_format):
     """
     生成内容的通用函数，流式输出，支持LaTeX和Markdown格式
     """
+    import sys
     def stream_content():
         try:
+            print(f"[LOG] generate_content_response: 开始处理，格式: {output_format}", file=sys.stderr, flush=True)
             found_start = False
             buffer = ""
+            chunk_count = 0
+            total_yielded = 0
+            
             for chunk in generate_latex_with_gemini(prompt):
                 # 兼容 Gemini API chunk 可能为空的情况
                 text = getattr(chunk, "text", None)
                 if not text:
+                    print(f"[LOG] generate_content_response: chunk #{chunk_count} 没有 text 属性", file=sys.stderr, flush=True)
                     continue
+                
+                chunk_count += 1
+                print(f"[LOG] generate_content_response: 收到 chunk #{chunk_count}, 文本长度: {len(text)}, 内容预览: {text[:50]}...", file=sys.stderr, flush=True)
+                
                 if not found_start:
                     buffer += text
+                    print(f"[LOG] generate_content_response: buffer 累积长度: {len(buffer)}", file=sys.stderr, flush=True)
+                    
                     if output_format == 'latex':
                         # LaTeX格式：查找documentclass开始
                         key = "\\documentclass{article}"
                         idx = buffer.find(key)
                         if idx != -1:
+                            print(f"[LOG] generate_content_response: 找到 LaTeX 开始标记，位置: {idx}", file=sys.stderr, flush=True)
                             yield buffer[idx:]
+                            total_yielded += len(buffer[idx:])
+                            found_start = True
+                            buffer = ""
+                        elif len(buffer) > 500:
+                            # 如果buffer太长还没找到开始标记，直接输出
+                            print(f"[LOG] generate_content_response: buffer 超过 500 字符，直接输出", file=sys.stderr, flush=True)
+                            yield buffer
+                            total_yielded += len(buffer)
                             found_start = True
                             buffer = ""
                     else:
                         # Markdown格式：查找第一个#标题或直接开始
-                        if buffer.strip().startswith('#') or len(buffer) > 50:
+                        if buffer.strip().startswith('#') or len(buffer) > 100:
+                            print(f"[LOG] generate_content_response: Markdown 格式，找到开始标记或长度足够", file=sys.stderr, flush=True)
                             yield buffer
-                            found_start = True
-                            buffer = ""
+                            total_yielded += len(buffer)
+                        found_start = True
+                        buffer = ""
                 else:
+                    print(f"[LOG] generate_content_response: 已找到开始，直接输出文本，长度: {len(text)}", file=sys.stderr, flush=True)
                     yield text
+                    total_yielded += len(text)
+            
+            print(f"[LOG] generate_content_response: 循环结束，chunk_count={chunk_count}, total_yielded={total_yielded}", file=sys.stderr, flush=True)
+            
+            # 如果循环结束但还有buffer内容，输出它
+            if buffer and not found_start:
+                print(f"[LOG] generate_content_response: 输出剩余 buffer，长度: {len(buffer)}", file=sys.stderr, flush=True)
+                yield buffer
+                total_yielded += len(buffer)
+            
+            # 如果没有任何内容，输出错误信息
+            if chunk_count == 0:
+                print("[LOG] generate_content_response: 警告 - 没有收到任何 chunk！", file=sys.stderr, flush=True)
+                yield "Error: No content received from API. Please check your API key and network connection."
+            
+            print(f"[LOG] generate_content_response: 完成，总共输出 {total_yielded} 字符", file=sys.stderr, flush=True)
         except Exception as e:
+            print(f"[LOG] generate_content_response ERROR: {type(e).__name__}: {str(e)}", file=sys.stderr, flush=True)
+            import traceback
+            print(f"[LOG] generate_content_response ERROR traceback: {traceback.format_exc()}", file=sys.stderr, flush=True)
             yield f"Error: {str(e)}"
     
     mimetype = 'text/plain' if output_format == 'latex' else 'text/markdown'
@@ -313,8 +522,10 @@ def index():
     image_dir = os.path.join(tempfile.gettempdir(), "images")
     return handle_generate_request(image_dir)
 
-@app.route('/generate_stream', methods=['POST'])
+@app.route('/generate_stream', methods=['POST', 'OPTIONS'])
 def generate_stream():
+    if request.method == 'OPTIONS':
+        return '', 200
     # 使用静态目录存储图片
     image_dir = os.path.join(app.root_path, "static", "images")
     return handle_generate_request(image_dir)

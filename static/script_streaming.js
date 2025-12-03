@@ -38,11 +38,32 @@ document.addEventListener('DOMContentLoaded', function() {
         generateBtn.disabled = true;
 
         try {
+            console.log('[LOG] 前端: 开始发送请求到 /generate_stream');
             const response = await fetch('/generate_stream', {
                 method: 'POST',
                 body: formData
             });
 
+            console.log('[LOG] 前端: 收到响应，状态码:', response.status);
+            
+            if (!response.ok) {
+                const errorText = await response.text();
+                console.error('[LOG] 前端: 响应错误:', errorText);
+                statusText.textContent = `Error: ${response.status} ${response.statusText}. ${errorText}`;
+                loader.classList.add('hidden');
+                generateBtn.disabled = false;
+                return;
+            }
+
+            if (!response.body) {
+                console.error('[LOG] 前端: 响应没有 body');
+                statusText.textContent = 'Error: Response has no body';
+                loader.classList.add('hidden');
+                generateBtn.disabled = false;
+                return;
+            }
+
+            console.log('[LOG] 前端: 开始读取流式响应');
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
             let content = '';
@@ -62,32 +83,57 @@ document.addEventListener('DOMContentLoaded', function() {
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
-                const chunk = decoder.decode(value);
-                content += chunk;
-                sourceContent.value = content;
                 
-                // 实时预览
-                let previewText = content;
-                if (outputFormat === 'latex') {
-                    // LaTeX预览：提取document内容
-                    const match = content.match(/\\begin{document}([\\s\\S]*?)\\end{document}/);
-                    if (match) previewText = match[1];
-                    previewContent.innerHTML = previewText;
-                    MathJax.typesetPromise([previewContent]);
-                } else {
-                    // Markdown预览：简单渲染
-                    previewContent.innerHTML = content.replace(/\n/g, '<br>');
-                }
-                
-                if (firstChunk) {
-                    outputSection.classList.remove('hidden');
-                    firstChunk = false;
+                if (value) {
+                    const chunk = decoder.decode(value, { stream: true });
+                    if (chunk) {
+                        content += chunk;
+                        sourceContent.value = content;
+                        
+                        // 实时预览
+                        let previewText = content;
+                        if (outputFormat === 'latex') {
+                            // LaTeX预览：提取document内容
+                            const match = content.match(/\\begin{document}([\\s\\S]*?)\\end{document}/);
+                            if (match) previewText = match[1];
+                            previewContent.innerHTML = previewText;
+                            MathJax.typesetPromise([previewContent]);
+                        } else {
+                            // Markdown预览：简单渲染
+                            previewContent.innerHTML = content.replace(/\n/g, '<br>');
+                        }
+                        
+                        if (firstChunk) {
+                            outputSection.classList.remove('hidden');
+                            firstChunk = false;
+                        }
+                    }
                 }
             }
-            statusText.textContent = 'Generation complete!';
+            
+            // 确保显示输出区域，即使内容为空
+            if (content.trim().length === 0) {
+                statusText.textContent = 'Generation complete, but no content received. Please check the console for errors.';
+                console.error('No content received from server');
+            } else {
+                statusText.textContent = 'Generation complete!';
+            }
+            
+            // 确保输出区域显示
+            if (firstChunk && content.trim().length > 0) {
+                outputSection.classList.remove('hidden');
+            }
         } catch (error) {
-            console.error('Error:', error);
-            statusText.textContent = `An error occurred: ${error.message}`;
+            console.error('[LOG] 前端: 捕获到错误:', error);
+            console.error('[LOG] 前端: 错误类型:', error.constructor.name);
+            console.error('[LOG] 前端: 错误消息:', error.message);
+            console.error('[LOG] 前端: 错误堆栈:', error.stack);
+            
+            let errorMessage = `An error occurred: ${error.message}`;
+            if (error.message === 'Failed to fetch') {
+                errorMessage = 'Failed to fetch: 无法连接到服务器。请确保 Flask 应用正在运行在 http://localhost:5002';
+            }
+            statusText.textContent = errorMessage;
         } finally {
             loader.classList.add('hidden');
             generateBtn.disabled = false;
