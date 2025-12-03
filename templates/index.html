@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Course Notes Synthesizer</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>AI Course Notes Synthesizer</h1>
+            <p>Upload your course materials to instantly generate professional LaTeX notes.</p>
+        </header>
+
+        <main>
+            <div class="steps-container">
+                <div class="step">
+                    <h2>Step 1: Upload Materials</h2>
+                    <div class="upload-area">
+                        <label for="visual-material">A: Upload Visuals (Slides/Notes)</label>
+                        <input type="file" id="visual-material" accept=".pdf,.pptx,.jpg,.png">
+                        <p>Supported: PDF, PPTX, JPG, PNG</p>
+                    </div>
+                    <div class="upload-area">
+                        <label for="audio-material">B: Upload Transcript (or Audio)</label>
+                        <input type="file" id="audio-material" accept=".txt,.md,.docx,.mp3,.mp4">
+                        <p>Supported: TXT, MD, DOCX, MP3, MP4</p>
+                    </div>
+                </div>
+
+                <div class="step">
+                    <h2>Step 2: Configure Output</h2>
+                    <div class="config-item">
+                        <label for="lecture-title">Lecture Title:</label>
+                        <input type="text" id="lecture-title" value="e.g. SAT Math - Linear Algebra">
+                    </div>
+                    <div class="config-item">
+                        <label for="output-language">Output Language:</label>
+                        <select id="output-language">
+                            <option value="English" selected>English</option>
+                            <option value="Chinese">Chinese (Simplified)</option>
+                        </select>
+                    </div>
+                    <div class="config-item">
+                        <label for="note-template">Note Template:</label>
+                        <select id="note-template">
+                            <option value="Standard" selected>Standard (Summary + Details)</option>
+                            <option value="QnA">Q&A Format</option>
+                            <option value="Outline">Key Concepts Outline</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="generate-section">
+                <button id="generate-btn">Generate LaTeX Notes</button>
+                <div id="loader" class="loader hidden"></div>
+                <p id="status-text"></p>
+            </div>
+
+            <div id="output-section" class="output-section hidden">
+                <h2>Step 3: Preview & Download</h2>
+                <div class="download-section">
+                    <button id="download-tex-btn">Download .tex File</button>
+                </div>
+                <div class="output-container">
+                    <div class="output-box">
+                        <h3>LaTeX Source Code (Editable)</h3>
+                        <textarea id="latex-source" rows="20"></textarea>
+                    </div>
+                    <div class="output-box">
+                        <h3>Live Preview</h3>
+                        <div id="latex-preview" class="preview-area"></div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+    <button id="test-btn">Test JS</button>
+    <script>
+    document.getElementById('test-btn').onclick = function() {
+        alert('JS works!');
+    }
+    </script>
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
